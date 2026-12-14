@@ -3,7 +3,7 @@
 set -eu
 
 mode=${1:-all}
-expected_version=${SALMON_SMOKE_VERSION:-2.12.0}
+expected_version=${SALMON_SMOKE_VERSION:-2.13.0}
 case "$mode" in *[!a-z0-9-]*|'') echo 'invalid smoke mode' >&2; exit 2 ;; esac
 umask 077
 work=$(mktemp -d "/tmp/taf-salmon-smoke-${mode}.XXXXXX")
@@ -88,8 +88,8 @@ smoke_buildtime() {
     # Keep the build gate architecture-neutral; linkage, flags and inference
     # belong to the runtime suite, not a particular help layout or CPU count.
     command -v salmon >/dev/null
-    salmon --version > "$work/version.out"
-    awk -v v="$expected_version" '$1 == "salmon" && $2 == v {ok=1} END {exit !ok}' "$work/version.out"
+    version_output=$(salmon --version)
+    test "$version_output" = "salmon ${expected_version}"
     grep -Fx "version=${expected_version}" /opt/salmon/share/source.txt >/dev/null
 }
 
@@ -104,7 +104,7 @@ smoke_interfaces() {
     command -v cmp >/dev/null
     grep -F 'upstream=COMBINE-lab/salmon' /opt/salmon/share/source.txt >/dev/null
     grep -F "version=${expected_version}" /opt/salmon/share/source.txt >/dev/null
-    grep -F 'commit=d71d1331371d29073006220369cbc48ff1802040' \
+    grep -Fx 'commit=89e13dd2f4802825a20afa6b9d256e5f721e7550' \
         /opt/salmon/share/source.txt >/dev/null
     salmon --help > "$work/top.help" 2>&1
     grep -F 'RNA-seq transcript quantification' "$work/top.help" >/dev/null
@@ -561,6 +561,64 @@ smoke_alignment_streams() {
     test ! -e "$work/pipe-error-model/quant.sf"
 }
 
+smoke_release213() {
+    write_reads_fixture
+    build_index
+    salmon quant -i "$work/idx" -l U -r "$work/reads.fq" -o "$work/base" -p 1 \
+        --writeSam "$work/input.sam" --writeRad "$work/input.rad" > "$work/base.log" 2>&1
+    for threads in 1 4; do
+        salmon quant -i "$work/idx" -l U -r "$work/reads.fq" -o "$work/boot-$threads" \
+            -p "$threads" --numBootstraps 3 > "$work/boot-$threads.log" 2>&1
+        cmp "$work/base/quant.sf" "$work/boot-$threads/quant.sf"
+        gzip -dc "$work/boot-$threads/aux_info/bootstrap/bootstraps.gz" > "$work/boot-$threads.raw"
+        test -s "$work/boot-$threads.raw"
+        grep -F '"num_bootstraps": 3' "$work/boot-$threads/aux_info/meta_info.json" >/dev/null
+    done
+    cmp "$work/boot-1.raw" "$work/boot-4.raw"
+    salmon quant -i "$work/idx" -l U -r "$work/reads.fq" -o "$work/legacy" -p 1 \
+        --numBootstraps 3 --legacyBootstraps > "$work/legacy.log" 2>&1
+    cmp "$work/base/quant.sf" "$work/legacy/quant.sf"
+    for rule in global projected; do
+        salmon quant -i "$work/idx" -l U -r "$work/reads.fq" -o "$work/em-$rule" -p 1 \
+            --useEM --stopRule "$rule" > "$work/em-$rule.log" 2>&1
+        assert_basic_quant "$work/em-$rule"
+        grep -F "\"stop_rule\": \"$rule\"" "$work/em-$rule/aux_info/meta_info.json" >/dev/null
+    done
+    grep -E '"median_iterations": (100|[1-9][0-9]{2,})' "$work/em-global/aux_info/meta_info.json" >/dev/null
+    salmon quant -i "$work/idx" -l U -r "$work/reads.fq" -o "$work/accelerated" -p 1 \
+        --useEM --emAccel daarem --stopRule projected > "$work/accelerated.log" 2>&1
+    grep -F -- '--stopRule has no effect with --emAccel' "$work/accelerated.log" >/dev/null
+    salmon quant -i "$work/idx" -l U -r "$work/reads.fq" -o "$work/prior-auto" -p 1 \
+        --perNucleotidePrior > "$work/prior-auto.log" 2>&1
+    salmon quant -i "$work/idx" -l U -r "$work/reads.fq" -o "$work/prior-explicit" -p 1 \
+        --perNucleotidePrior --vbPrior 0.00001 > "$work/prior-explicit.log" 2>&1
+    cmp "$work/prior-auto/quant.sf" "$work/prior-explicit/quant.sf"
+    salmon quant -i "$work/idx" -l U -r "$work/reads.fq" -o "$work/meta-default" -p 1 \
+        --meta > "$work/meta-default.log" 2>&1
+    grep -F '0 range-factorization bins' "$work/meta-default.log" >/dev/null
+    salmon quant -i "$work/idx" -l U -r "$work/reads.fq" -o "$work/meta-explicit" -p 1 \
+        --meta --rangeFactorizationBins 2 > "$work/meta-explicit.log" 2>&1
+    grep -F '2 range-factorization bins as given' "$work/meta-explicit.log" >/dev/null
+    # Positional bias alone must not require a transcript sequence argument.
+    salmon quant -a "$work/input.sam" -l U -o "$work/pos-sam" -p 1 --posBias > "$work/pos-sam.log" 2>&1
+    salmon quant --rad "$work/input.rad" -o "$work/pos-rad" -p 1 --posBias > "$work/pos-rad.log" 2>&1
+    assert_basic_quant "$work/pos-sam"
+    assert_basic_quant "$work/pos-rad"
+    for place in leading inside; do
+        if [ "$place" = leading ]; then
+            printf ';comment\n' > "$work/comment.fa"
+            cat "$work/transcripts.fa" >> "$work/comment.fa"
+        else
+            sed '2a\
+;comment' "$work/transcripts.fa" > "$work/comment.fa"
+        fi
+        if salmon index -t "$work/comment.fa" -i "$work/comment-$place" -k 15 -p 1 \
+            > "$work/comment-$place.log" 2>&1; then return 1; fi
+        grep -F "';'" "$work/comment-$place.log" >/dev/null
+        test ! -e "$work/comment-$place/info.json"
+    done
+}
+
 smoke_release212() {
     write_reads_fixture
     build_index
@@ -618,6 +676,7 @@ run_mode() {
         validation) smoke_validation ;;
         alignment-streams) smoke_alignment_streams ;;
         release212) smoke_release212 ;;
+        release213) smoke_release213 ;;
         *)
             echo "unknown smoke mode: $1" >&2
             return 2
@@ -626,7 +685,7 @@ run_mode() {
 }
 
 if [ "$mode" = all ]; then
-    for smoke_mode in interfaces index compatibility quant pool sketch merge alevin alignment genome accel bam rad radv2 deterministic skip streams validation alignment-streams release212; do
+    for smoke_mode in interfaces index compatibility quant pool sketch merge alevin alignment genome accel bam rad radv2 deterministic skip streams validation alignment-streams release212 release213; do
         sh "$0" "$smoke_mode"
     done
 else

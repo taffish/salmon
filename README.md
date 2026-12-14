@@ -1,18 +1,18 @@
 # salmon
 
-`salmon` packages Salmon **2.12.0-r1** for TAFFISH: a CPU CLI for transcript-level
+`salmon` packages Salmon **2.13.0-r1** for TAFFISH: a CPU CLI for transcript-level
 RNA-seq quantification. The thin wrapper preserves upstream commands and options.
 
 ## What This App Packages
 
 - Command: `taf-salmon`; tool app with automatic command mode.
-- Official [v2.12.0](https://github.com/COMBINE-lab/salmon/releases/tag/v2.12.0),
-  commit `d71d1331371d29073006220369cbc48ff1802040`.
+- Official [v2.13.0](https://github.com/COMBINE-lab/salmon/releases/tag/v2.13.0),
+  commit `89e13dd2f4802825a20afa6b9d256e5f721e7550`.
 - Native Linux amd64 and arm64 official binaries; no emulation or algorithm patches.
 - `salmon-cli-x86_64-unknown-linux-gnu.tar.xz` SHA256:
-  `44f02f8cca063f68ffd978e948912e942716f37cb59acbce85de39e1e1f38f95`.
+  `40e45f61d020abff40f348c01419345b690230b935eb0a7c66c58fe20d634ece`.
 - `salmon-cli-aarch64-unknown-linux-gnu.tar.xz` SHA256:
-  `c7d10d11a6246c8d33a25e28ad0848485338ba45576b2e94374a8efd62334e19`.
+  `a665b2054ea5a356825ae7fd83305a4c7e03396523ea9d050f2ac630bb0143bc`.
 - Digest-pinned Debian 13, GNU runtime libraries, CA certificates and `procps`.
   Binary, upstream README/license and source identity are retained under `/opt/salmon`.
 - A tiny synthetic RAD v2 fixture for packaging checks; no production reference data.
@@ -20,19 +20,34 @@ RNA-seq quantification. The thin wrapper preserves upstream commands and options
 Each asset SHA is verified; version, commit, asset and target architecture are
 recorded. Build-time checks are limited to executable/version and provenance. Help, dynamic links, indexing, inference and numerical checks run at runtime.
 
-## Upgrading to 2.12
+## Upgrading to 2.13
 
-The index format is unchanged from 2.11. Complete v3 indexes from 2.9 onward
+The index format is unchanged from 2.12. Complete v3 indexes from 2.9 onward
 can be reused read-only. The deprecated `--online` path is removed: drop the
 flag. `--deterministic` remains an accepted no-op; the default is deterministic.
 For alignment error scoring, use `--errorModel -t transcripts.fa` with a regular
 SAM/BAM file; it needs two passes and rejects a pipe. Ordinary `-a` input now
 supports SAM/BAM FIFOs and detects format by content, not the filename.
 
-Upstream 2.12 changes pairing of small inward dovetails, sketch fragment lengths,
-genome mate projection, some bias corrections and Gibbs sampling. Estimates need
-not match 2.11, and Gibbs draws at the same seed can change across versions.
-Do not treat packaging smoke as validation of a research analysis.
+- Bootstrap replicates now use randomly initialized plain EM and component-wise
+  convergence. Replicates can differ from 2.12; requesting them does not change
+  the point estimates in `quant.sf`. The hidden compatibility option
+  `--legacyBootstraps` restores the former replicate method. Gibbs is unchanged.
+- Plain `--useEM` with the global rule now runs at least 100 iterations.
+  `--stopRule global|projected` selects the ordinary solver's stopping rule;
+  accelerators use their own rule and warn that this option has no effect.
+- `--perNucleotidePrior` without `--vbPrior` now defaults to `1e-5`, not `0.01`.
+  An explicit `--vbPrior` is honored. These are scientific inference choices.
+- `--meta` honors an explicit `--rangeFactorizationBins`; without one it uses 0.
+- `--writeUnmappedNames` now includes orphan and decoy outcomes (`u`, `d`, `m1`,
+  `m2`, `m12`). It does not change abundance estimates.
+- FASTA lines beginning with `;` are rejected rather than silently interpreted
+  as sequence. Prepare an approved comment-free FASTA before indexing.
+- `--posBias` alone no longer requires `-t` for alignment/RAD input; sequence/GC
+  bias and alignment error scoring still have their own sequence requirements.
+
+Versions 2.12 and earlier also changed mapping and inference behavior. Record
+versions, priors and options; packaging tests do not validate a research analysis.
 Upstream still documents limits: `--skipQuant -l A` counts all placed fragments
 before library-type filtering; `--posBias` does not supply a per-fragment
 positional weight; failures late in index construction can leave work files.
@@ -197,6 +212,9 @@ emits stage/exit/log tails on failure; the immutable RAD fixture is never modifi
 The 2.12 regressions also cover removed online inference, SAM/BAM FIFO and
 misleading suffixes, self-input protection, truncated diagnostic input, mapping-only
 sampling metadata, single-end GC fallback and thread-independent Gibbs draws.
+The 2.13 checks cover bootstrap repeatability, unchanged point estimates, EM
+stopping rules, explicit/default nucleotide priors, metagenomic bins, positional
+bias without transcript FASTA, and rejection of FASTA comment lines.
 
 Direct manifest probes, Docker/Podman read-only-root probes, actual read-only SIF,
 and generated-wrapper binds are separate layers. Tiny packaging tests do not prove
@@ -211,4 +229,4 @@ References retain their own licenses. Cite Patro et al. (2017), Nature Methods,
 DOI `10.1038/nmeth.4197`, PMID `28263959`, and record the exact Salmon version.
 
 See [upstream documentation](https://combine-lab.github.io/salmon/) and the
-[migration guide](https://github.com/COMBINE-lab/salmon/blob/v2.12.0/MIGRATION.md).
+[migration guide](https://github.com/COMBINE-lab/salmon/blob/v2.13.0/MIGRATION.md).

@@ -1,4 +1,4 @@
-taf-salmon 2.12.0-r1 — index transcripts and quantify RNA-seq abundance.
+taf-salmon 2.13.0-r1 — index transcripts and quantify RNA-seq abundance.
 
 Usage:
   taf-salmon salmon SUBCOMMAND [OPTIONS]
@@ -16,7 +16,7 @@ Common tasks:
     --names sample1 sample2 --column TPM -o merged_tpm.tsv
 
 Inputs and compatibility:
-  index: transcript FASTA; optional -d decoy-name list.
+  index: transcript FASTA (no ; comment lines); optional -d decoy-name list.
   quant: index and reads, or -a transcript alignments, genome alignments with
          --annotation genes.gtf, or --rad FILE.
   Upgrading from 2.8 or earlier? Rebuild from the original FASTA and decoys into
@@ -39,6 +39,8 @@ Options for the current task:
   --skipQuant            stop after mapping and retain RAD; no quant.sf
   --emAccel squarem      optional acceleration with the default VBEM
   --useEM --emAccel daarem  DAAREM requires plain EM, not default VBEM
+  --stopRule RULE        global or projected; ignored with an accelerator
+  --perNucleotidePrior   default 1e-5; --vbPrior VALUE overrides it
 
 Key outputs:
   quant.sf                      transcript abundance
