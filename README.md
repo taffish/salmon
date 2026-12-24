@@ -1,18 +1,18 @@
 # salmon
 
-`salmon` packages Salmon **2.13.0-r1** for TAFFISH: a CPU CLI for transcript-level
+`salmon` packages Salmon **2.14.0-r1** for TAFFISH: a CPU CLI for transcript-level
 RNA-seq quantification. The thin wrapper preserves upstream commands and options.
 
 ## What This App Packages
 
 - Command: `taf-salmon`; tool app with automatic command mode.
-- Official [v2.13.0](https://github.com/COMBINE-lab/salmon/releases/tag/v2.13.0),
-  commit `89e13dd2f4802825a20afa6b9d256e5f721e7550`.
+- Official [v2.14.0](https://github.com/COMBINE-lab/salmon/releases/tag/v2.14.0),
+  commit `fffc6dcf5a3d810b3f7e21bc90d170f91fa39ce9`.
 - Native Linux amd64 and arm64 official binaries; no emulation or algorithm patches.
 - `salmon-cli-x86_64-unknown-linux-gnu.tar.xz` SHA256:
-  `40e45f61d020abff40f348c01419345b690230b935eb0a7c66c58fe20d634ece`.
+  `4e44c7b5b486215ed4c5534a7710eed1f06ce87dd817a732e4d148db639155f9`.
 - `salmon-cli-aarch64-unknown-linux-gnu.tar.xz` SHA256:
-  `a665b2054ea5a356825ae7fd83305a4c7e03396523ea9d050f2ac630bb0143bc`.
+  `844948b350c27c9ead4ab6e398519bbf6d5c2bc1721ff71ca0c10544b4ab6627`.
 - Digest-pinned Debian 13, GNU runtime libraries, CA certificates and `procps`.
   Binary, upstream README/license and source identity are retained under `/opt/salmon`.
 - A tiny synthetic RAD v2 fixture for packaging checks; no production reference data.
@@ -20,19 +20,146 @@ RNA-seq quantification. The thin wrapper preserves upstream commands and options
 Each asset SHA is verified; version, commit, asset and target architecture are
 recorded. Build-time checks are limited to executable/version and provenance. Help, dynamic links, indexing, inference and numerical checks run at runtime.
 
-## Upgrading to 2.13
+## Protect your inputs and check the results
 
-The index format is unchanged from 2.12. Complete v3 indexes from 2.9 onward
+These are behaviors of the upstream Salmon CLI. A zero exit status alone
+does not establish that an export is readable or that a gene join succeeded.
+
+- **Build each index in a new directory.** Choose an odd `-k` from 3 through
+  31. Set `-m 0` for automatic minimizer selection or choose 1 through k−1.
+  With the default minimizer or explicit `-m 0`, `index -k 1` passes the first
+  check, then fails in SSHash. By then a rebuild can have removed the previous
+  `info.json`, leaving partial files and an unreadable index. Keep the old
+  index read-only. Verify a fresh build by loading it before switching.
+- **Give each output its own new regular file.** Use a fresh, private results
+  directory. Keep named files separate from inputs, each other, `aux_info`,
+  `logs` and `libParams`. Check resolved paths and avoid links, shared scratch
+  names and concurrent writers. Do not route exports through stdout or stderr.
+- **Check both status and content.** Read the whole mapping file, compare
+  the expected keys and counts, and check diagnostics and current metadata.
+  A successful run with a header-only matrix or transcript IDs in a gene table
+  can pass a file-existence check.
+
+### Why a redirected export can be corrupt
+
+| Command and destination | What can happen even on exit 0 |
+| --- | --- |
+| `quant` on reads, SAM via `--writeSam` (aliases `--writeMappings`, `-z`) or BAM via `--writeBam`, sent to stdout with successful `--geneMap` (`-g`) aggregation | Salmon appends a text summary to the mapping bytes. The captured SAM and BAM both failed to reload with `quant -a`. A single stream without aggregation was readable in the test. |
+| The same mapping options sent to stderr | Routine diagnostics can mix with mappings even without `-g`. |
+| `quantmerge --output` (`-o`) sent to stdout, or to stderr with missing entries | A completion line on stdout or a missing-value warning on stderr can become an extra matrix row. |
+
+This includes `/dev/stdout`, `/dev/stderr`, their `/dev/fd/1`, `/dev/fd/2`
+and `/proc/self/fd/1`, `/proc/self/fd/2` aliases, and links resolving to those
+streams inside the container. Shell redirection saves the mixed bytes.
+`--quiet` (`-q`) does not suppress the stdout summaries. A literal `-` may
+name a file. Use a distinct ordinary pathname for each export and capture
+the logs separately. A mixed file should be regenerated from intact inputs.
+
+For example, with compatible single-end reads and a two-column gene map,
+write the SAM and the reports separately. Then make an independent read pass
+through the SAM. Use `--writeBam mapped.bam` and `-a mapped.bam` for BAM
+instead. The two export options are mutually exclusive.
+
+```sh
+taf-salmon salmon quant -i index -l U -r reads.fq -p 1 -g genes.tsv --writeSam mapped.sam -o report
+taf-salmon salmon quant -a mapped.sam -l U -p 1 -o readback
+```
+
+Check the header, record count and the readback diagnostics. The second
+command tests readability. Its estimates need not reproduce read mapping.
+For a merged table, check the `Name` header, sample order, column count,
+target keys and values against the chosen input tables, including expected
+missing values (default `NA`).
+
+## Upgrading to 2.14
+
+The index format is unchanged from 2.13. Complete v3 indexes from 2.9 onward
 can be reused read-only. The deprecated `--online` path is removed: drop the
 flag. `--deterministic` remains an accepted no-op; the default is deterministic.
 For alignment error scoring, use `--errorModel -t transcripts.fa` with a regular
-SAM/BAM file; it needs two passes and rejects a pipe. Ordinary `-a` input now
-supports SAM/BAM FIFOs and detects format by content, not the filename.
+SAM/BAM file. Training reads it twice and rejects a pipe even with `-t`.
+Ordinary `-a` input supports SAM/BAM FIFOs and detects format by content.
 
-- Bootstrap replicates now use randomly initialized plain EM and component-wise
+### Result and option changes
+
+- `--numGibbsSamples N` requests posterior draws. Gibbs remains the default
+  (one draw per 16 rounds). Select `--posteriorSampler nuts` for the blocked
+  No-U-Turn sampler (one per sweep). Override either interval with
+  `--thinningFactor`. Both engines report `samp_type` as `gibbs`.
+  Inspect `posterior_sampler` for the engine, prior, chain lengths and diagnostics.
+  Use chain boundaries when evaluating draws. Check dropped classes and NUTS
+  diagnostics before interpreting results.
+- `--gibbsPrior F` sets a positive, finite prior per transcript for sampling,
+  independently of the point estimate. Values at or above 2^53 are rejected.
+  NUTS needs a flat prior of at least 0.05 or a length-scaled base
+  `--vbPrior` of at least 0.5. Check the resolved prior, especially with EM
+  or `--perNucleotidePrior`. Use `--seed N` for posterior or bootstrap runs.
+  Zero retains the fixed seeds. Look for `replicate_seed` in the metadata.
+- For single-end `-a`, including genome projection, explicit `--fldMean` or
+  `--fldSD` can now change placement weights and estimates. New RAD files
+  record this choice in `se_prior_explicit`. Replay uses the recorded prior
+  even if you repeat the flags. Supply `--fldPolicy prior` with the new values
+  to replace it. For old RAD files without the tag, replay without either
+  flag keeps the previous behavior. Supplying the flags can change estimates.
+  Older readers can silently ignore the tag and change results. Keep the
+  writer and reader versions together, including when reproducing older runs.
+  New RAD files store lengths of 65,535 or more as 65,534 to avoid the
+  missing-length sentinel.
+- `--softclip` now costs 10 per clip within a reference by default. Use
+  `--softclipPenalty 0` with it for the 2.13 scoring behavior. Both clipping
+  modes remain off by default. `--softclipOverhangs` alone only clips bases
+  past a transcript end for free. A penalty without `--softclip` has no effect.
+  `--fullLengthAlignment` can succeed with a warning while ignoring both
+  clipping modes and the penalty. Omit it to clip during selective alignment.
+  Clipping also has no effect with `--sketch`, `-a` or `--rad`.
+- Transcript alignment `-a --errorModel` now fails without `-t`. For genome
+  projection, use name-grouped alignments with `-a` and the matching
+  `--annotation`. Projection warns and ignores `--errorModel`. Projected
+  `--seqBias` or `--gcBias` requires the corresponding `--genome FASTA`.
+  A transcript FASTA via `-t` alone fails here. For transcript alignments
+  those corrections instead need `-t`. If Salmon observes no proper paired
+  fragment, it can still finish with a warning and skip GC correction.
+  Check `gc_bias_correct` in `aux_info/meta_info.json` before using the result.
+- The sketch summary now says `pseudo`. Mapping-only target counts reflect
+  the rows written. Paired `--sketch` silently ignores `--dovetailTolerance`.
+  Its fragment-length lower bound is −32 by default. With `--allowDovetail`,
+  it uses the negative of the longer read length. Use paired selective
+  alignment without `--allowDovetail` to set a tolerance.
+- When zero is intended, write e.g. `--incompatPrior 0`. A separate
+  `-0.0` token is rejected as an argument here. The single token
+  `--incompatPrior=-0.0` parsed and gave the same test table as ordinary zero.
+
+### Reruns and partial files
+
+- `quant` can remove both abundance tables before discovering a bad input.
+  A regular run discards its new automatic RAD and preserves an older retained
+  one. With `--keepRad`, `--skipQuant` or explicit output paths, a successful
+  mapping step can replace a file even if a later step fails.
+- Table and JSON files are staged individually. Metadata or optional files
+  from earlier runs may survive. A failed gene aggregation can leave a complete
+  transcript table and metadata. Zero mapped fragments can also leave files.
+  Require exit status zero and verify the requested outputs.
+- With `quant --geneMap`, an unmatched transcript keeps its own ID as a
+  gene key. Even a complete mismatch can return 0 with a full-looking
+  `quant.genes.sf`. A fallback ID can coincide with a real gene key. Read
+  the warnings and `aux_info/genemap_unmatched_txps.json` and verify the
+  keys against the intended annotation. Fix the join and rerun in a fresh
+  directory. Save the diagnostic first if reusing a directory, since a
+  fully matched aggregation removes the previous list.
+- SAM and BAM writes can follow a symlink or FIFO and can be partial on
+  failure. `quantmerge` writes directly and can leave a partial matrix.
+  It checks for self-overwrite of the selected `quant.sf` files (or
+  `quant.genes.sf` under `--genes`). Other files, including the other
+  table or a gene map, can be overwritten. Empty or header-only inputs
+  can yield just a header with exit 0. Inspect input rows before merging.
+  Remove staging files only after checking ownership and writer termination.
+
+### Changes carried forward from 2.13
+
+- Bootstrap replicates use randomly initialized plain EM and component-wise
   convergence. Replicates can differ from 2.12; requesting them does not change
   the point estimates in `quant.sf`. The hidden compatibility option
-  `--legacyBootstraps` restores the former replicate method. Gibbs is unchanged.
+  `--legacyBootstraps` restores the former replicate method.
 - Plain `--useEM` with the global rule now runs at least 100 iterations.
   `--stopRule global|projected` selects the ordinary solver's stopping rule;
   accelerators use their own rule and warn that this option has no effect.
@@ -95,15 +222,66 @@ Omit `-d` without a decoy-name list. Reference, decoys, library type, priors,
 mapping mode, bias correction and inference method are scientific choices.
 `--writeRad FILE` retains mappings; `--writeBam FILE`/`--writeSam FILE` exports
 unsorted, unindexed mappings. Sorting/indexing requires a downstream tool.
-Genome alignments must be name-grouped with the corresponding `--annotation`.
+
+`quant --skipQuant` skips estimation, gene aggregation and sampling. It writes
+no new `quant.sf`. Omit `--skipQuant` to estimate abundance.
+
+Use a fresh output directory (`-o`) for each run. With `--skipQuant`, Salmon
+keeps new mappings there by default, even when `--radScratchDir` is set.
+
+| Input | Default RAD in the output directory |
+| --- | --- |
+| Reads (including single or paired `--sketch`) | `intermediate_mappings.rad` |
+| Transcriptome alignments (`-a`) | `intermediate_alignments.rad` |
+| Genome alignments projected with `-a` and `--annotation` | `genome_projected.rad` |
+
+For these inputs, `--writeRad FILE` overrides the default path. Choose a new,
+separate regular file. With an existing `--rad` input, Salmon writes no new
+RAD, even if you supply `--writeRad`.
+
+Replay only the RAD produced by the current run. With the default paths,
+neither alignment mode creates `intermediate_mappings.rad`. Trying to replay
+that file in a fresh output directory fails. In a reused directory, that
+name may still point to an older RAD. Replay can then succeed with estimates
+for the wrong sample.
+
+For single or paired sketch mapping, inspect `mapping_type` in
+`aux_info/meta_info.json` for `pseudo` and verify the saved RAD by replay.
+Choose the appropriate library type for your data.
+
+```sh
+taf-salmon salmon quant -i index -l U -r reads.fq --sketch --skipQuant -p 1 -o sketch-se
+taf-salmon salmon quant -i index -l IU -1 r1.fq.gz -2 r2.fq.gz --sketch --skipQuant -p 1 -o sketch-pe
+taf-salmon salmon quant --rad sketch-se/intermediate_mappings.rad -p 1 -o replay-se
+taf-salmon salmon quant --rad sketch-pe/intermediate_mappings.rad -p 1 -o replay-pe
+```
 
 `-p` is the shared mapping/decoding budget. Compression is content-detected for
 gzip/BGZF, bzip2, xz and zstd. `--decoder auto|serial|parallel|parallel=N` and
 `--threadPolicy FILE` control decoding; plain/non-seekable inputs use serial decoding.
 
-### Streaming without passing a host file descriptor
+### Feeding stdin or a container FIFO
 
-A host shell's process substitution (for example `<(gzip -dc reads.fq.gz)`) is not reliably visible inside a container. Save this as `stream.sh` alongside `reads.fq.gz` and a compatible `index/`, then run **`taf-salmon bash stream.sh`** with any backend. The FIFO lives in the container's private scratch; the producer status is checked.
+When the backend forwards stdin, connect one producer and explicitly give
+Salmon `/dev/stdin` as the input path. For example, in Bash with a complete
+query-name-grouped SAM (including its header) and a fresh output directory,
+
+```bash
+set -o pipefail
+cat transcript.sam | taf-salmon salmon quant -a /dev/stdin -l U -p 1 -o aligned-stdin
+```
+
+Check both processes. Supplying a pathname alone does not connect stdin.
+Single-stream tests also covered `index -t /dev/stdin`, `quant -r /dev/stdin`,
+`quant -a /dev/stdin --annotation genes.gtf` and `debug-map -r /dev/stdin`.
+Keep the remaining inputs accessible by path. For transcript error-model
+training, save the alignments to a regular file and pass `-t` as well.
+
+A host shell's process substitution (for example `<(gzip -dc reads.fq.gz)`) is not reliably visible inside a container. Save this as `stream.sh` alongside `reads.fq.gz` and a compatible `index/`, then run **`taf-salmon bash stream.sh`** with any backend. The FIFO uses private scratch and the script checks the producer status.
+
+If Apptainer inherits a host-only `TMPDIR`, `mktemp` can fail before Salmon
+starts. Use a writable path visible in the container or unset `TMPDIR` for
+this invocation.
 
 ```bash
 #!/usr/bin/env bash
@@ -150,9 +328,9 @@ taf-salmon salmon quant -i '"index with spaces"' -l A -r '"sample 1.fq.gz"' -o '
   `aux_info/meta_info.json`: processed/mapped fragments and inference metadata;
   `logs/salmon_quant.log`: run log. `quantmerge -o` writes the merged matrix.
 - Index construction writes its output and scratch (`--sshashTmpDir` if supplied).
-  Quant writes output and intermediate RAD; use `--radScratchDir` for writable
-  space. Intermediate RAD is deleted on success; `--skipQuant` retains RAD and
-  does not produce `quant.sf`. Use fresh outputs (see upgrade notes).
+  Quant writes output and intermediate RAD. Use `--radScratchDir` for writable
+  space. Ordinary runs discard their own temporary RAD. See the mapping-only
+  and replay examples above for the two `--skipQuant` cases.
 - References/prepared indexes remain read-only. No analysis writes `/opt/salmon`.
   `--no-version-check`/its historical environment variable are no-ops: Salmon 2
   makes no version-check network call. Missing inputs fail, not download.
@@ -215,6 +393,8 @@ sampling metadata, single-end GC fallback and thread-independent Gibbs draws.
 The 2.13 checks cover bootstrap repeatability, unchanged point estimates, EM
 stopping rules, explicit/default nucleotide priors, metagenomic bins, positional
 bias without transcript FASTA, and rejection of FASTA comment lines.
+The 2.14 smoke checks both sampler records, binary replicate lengths, point
+estimates and automatic RAD preservation across successful and failed reruns.
 
 Direct manifest probes, Docker/Podman read-only-root probes, actual read-only SIF,
 and generated-wrapper binds are separate layers. Tiny packaging tests do not prove
@@ -229,4 +409,4 @@ References retain their own licenses. Cite Patro et al. (2017), Nature Methods,
 DOI `10.1038/nmeth.4197`, PMID `28263959`, and record the exact Salmon version.
 
 See [upstream documentation](https://combine-lab.github.io/salmon/) and the
-[migration guide](https://github.com/COMBINE-lab/salmon/blob/v2.13.0/MIGRATION.md).
+[migration guide](https://github.com/COMBINE-lab/salmon/blob/v2.14.0/MIGRATION.md).

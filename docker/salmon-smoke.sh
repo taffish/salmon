@@ -3,7 +3,7 @@
 set -eu
 
 mode=${1:-all}
-expected_version=${SALMON_SMOKE_VERSION:-2.13.0}
+expected_version=${SALMON_SMOKE_VERSION:-2.14.0}
 case "$mode" in *[!a-z0-9-]*|'') echo 'invalid smoke mode' >&2; exit 2 ;; esac
 umask 077
 work=$(mktemp -d "/tmp/taf-salmon-smoke-${mode}.XXXXXX")
@@ -94,7 +94,7 @@ smoke_buildtime() {
 }
 
 smoke_interfaces() {
-    test "$(salmon --version)" = "salmon ${expected_version}"
+    smoke_buildtime
     command -v ldd >/dev/null
     command -v locale >/dev/null
     command -v ps >/dev/null
@@ -104,7 +104,7 @@ smoke_interfaces() {
     command -v cmp >/dev/null
     grep -F 'upstream=COMBINE-lab/salmon' /opt/salmon/share/source.txt >/dev/null
     grep -F "version=${expected_version}" /opt/salmon/share/source.txt >/dev/null
-    grep -Fx 'commit=89e13dd2f4802825a20afa6b9d256e5f721e7550' \
+    grep -Fx 'commit=fffc6dcf5a3d810b3f7e21bc90d170f91fa39ce9' \
         /opt/salmon/share/source.txt >/dev/null
     salmon --help > "$work/top.help" 2>&1
     grep -F 'RNA-seq transcript quantification' "$work/top.help" >/dev/null
@@ -653,6 +653,42 @@ smoke_release212() {
     cmp "$work/gibbs-1.raw" "$work/gibbs-4.raw"
 }
 
+smoke_release214() {
+    write_reads_fixture
+    build_index
+    # Verify the selected sampler through its metadata. Both still use
+    # samp_type=gibbs, and the numerical values of draws are not a smoke gate.
+    for engine in gibbs nuts; do
+        set --
+        if [ "$engine" = nuts ]; then set -- --posteriorSampler nuts; fi
+        salmon quant -i "$work/idx" -l U -r "$work/reads.fq" -p 1 -o "$work/$engine" \
+            --numGibbsSamples 3 --seed 42 "$@" > "$work/$engine.log" 2>&1
+        assert_basic_quant "$work/$engine"
+        grep -F "\"engine\": \"$engine\"" "$work/$engine/aux_info/meta_info.json" >/dev/null
+        grep -F '"replicate_seed": 42' "$work/$engine/aux_info/meta_info.json" >/dev/null
+        gzip -dc "$work/$engine/aux_info/bootstrap/bootstraps.gz" > "$work/$engine.raw"
+        test "$(wc -c < "$work/$engine.raw")" -eq 48
+    done
+    cmp "$work/gibbs/quant.sf" "$work/nuts/quant.sf"
+
+    # An ordinary rerun discards only its own automatic RAD. A malformed
+    # rerun still fails and may remove earlier abundance tables.
+    salmon quant -i "$work/idx" -l U -r "$work/reads.fq" -p 1 --skipQuant \
+        -o "$work/reuse" > "$work/map.log" 2>&1
+    set -- "$work/reuse/"*.rad
+    test "$#" -eq 1 && test -s "$1" || return 1
+    cp "$1" "$work/original.rad"
+    salmon quant -i "$work/idx" -l U -r "$work/reads.fq" -p 1 \
+        -o "$work/reuse" > "$work/ordinary.log" 2>&1
+    cmp "$1" "$work/original.rad"
+    printf '@broken\nACGT\n' >> "$work/reads.fq"
+    if salmon quant -i "$work/idx" -l U -r "$work/reads.fq" -p 1 \
+        -o "$work/reuse" > "$work/broken.log" 2>&1; then return 1; fi
+    grep -Ei 'FASTQ record|truncated' "$work/broken.log" >/dev/null
+    cmp "$1" "$work/original.rad"
+    test ! -e "$work/reuse/quant.sf"
+}
+
 run_mode() {
     case "$1" in
         buildtime) smoke_buildtime ;;
@@ -677,6 +713,7 @@ run_mode() {
         alignment-streams) smoke_alignment_streams ;;
         release212) smoke_release212 ;;
         release213) smoke_release213 ;;
+        release214) smoke_release214 ;;
         *)
             echo "unknown smoke mode: $1" >&2
             return 2
@@ -685,7 +722,7 @@ run_mode() {
 }
 
 if [ "$mode" = all ]; then
-    for smoke_mode in interfaces index compatibility quant pool sketch merge alevin alignment genome accel bam rad radv2 deterministic skip streams validation alignment-streams release212 release213; do
+    for smoke_mode in interfaces index compatibility quant pool sketch merge alevin alignment genome accel bam rad radv2 deterministic skip streams validation alignment-streams release212 release213 release214; do
         sh "$0" "$smoke_mode"
     done
 else
