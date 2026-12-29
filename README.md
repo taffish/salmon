@@ -1,77 +1,38 @@
-# salmon
+# Salmon
 
-`salmon` packages Salmon **2.14.0-r1** for TAFFISH: a CPU CLI for transcript-level
-RNA-seq quantification. The thin wrapper preserves upstream commands and options.
+Salmon estimates transcript abundance from RNA-seq reads or alignments.
 
-## What This App Packages
+> If you use TAFFISH in your research, please [cite the TAFFISH paper](https://doi.org/10.1093/bioinformatics/btag825).
 
-- Command: `taf-salmon`; tool app with automatic command mode.
-- Official [v2.14.0](https://github.com/COMBINE-lab/salmon/releases/tag/v2.14.0),
-  commit `fffc6dcf5a3d810b3f7e21bc90d170f91fa39ce9`.
-- Native Linux amd64 and arm64 official binaries; no emulation or algorithm patches.
-- `salmon-cli-x86_64-unknown-linux-gnu.tar.xz` SHA256:
-  `4e44c7b5b486215ed4c5534a7710eed1f06ce87dd817a732e4d148db639155f9`.
-- `salmon-cli-aarch64-unknown-linux-gnu.tar.xz` SHA256:
-  `844948b350c27c9ead4ab6e398519bbf6d5c2bc1721ff71ca0c10544b4ab6627`.
-- Digest-pinned Debian 13, GNU runtime libraries, CA certificates and `procps`.
-  Binary, upstream README/license and source identity are retained under `/opt/salmon`.
-- A tiny synthetic RAD v2 fixture for packaging checks; no production reference data.
+**TAFFISH Tool** · `salmon` · `2.14.0-r1` · [Upstream](https://combine-lab.github.io/salmon/) · [TAFFISH Hub](https://taffish.github.io/en/apps/salmon/2.14.0-r1/)
 
-Each asset SHA is verified; version, commit, asset and target architecture are
-recorded. Build-time checks are limited to executable/version and provenance. Help, dynamic links, indexing, inference and numerical checks run at runtime.
+**[Installation](#installation) · [Quick Start](#quick-start) · [Usage](#usage) · [Inputs and Outputs](#inputs-and-outputs) · [Technical Details](#technical-details) · [Citation](#license-and-citation)**
 
-## Protect your inputs and check the results
+## Installation
 
-These are behaviors of the upstream Salmon CLI. A zero exit status alone
-does not establish that an export is readable or that a gene join succeeded.
+New to TAFFISH? [Install TAFFISH](https://github.com/taffish/taffish-docs/blob/main/en/quick-start.en.md#install-taffish) and prepare a supported container backend first.
 
-- **Build each index in a new directory.** Choose an odd `-k` from 3 through
-  31. Set `-m 0` for automatic minimizer selection or choose 1 through k−1.
-  With the default minimizer or explicit `-m 0`, `index -k 1` passes the first
-  check, then fails in SSHash. By then a rebuild can have removed the previous
-  `info.json`, leaving partial files and an unreadable index. Keep the old
-  index read-only. Verify a fresh build by loading it before switching.
-- **Give each output its own new regular file.** Use a fresh, private results
-  directory. Keep named files separate from inputs, each other, `aux_info`,
-  `logs` and `libParams`. Check resolved paths and avoid links, shared scratch
-  names and concurrent writers. Do not route exports through stdout or stderr.
-- **Check both status and content.** Read the whole mapping file, compare
-  the expected keys and counts, and check diagnostics and current metadata.
-  A successful run with a header-only matrix or transcript IDs in a gene table
-  can pass a file-existence check.
-
-### Why a redirected export can be corrupt
-
-| Command and destination | What can happen even on exit 0 |
-| --- | --- |
-| `quant` on reads, SAM via `--writeSam` (aliases `--writeMappings`, `-z`) or BAM via `--writeBam`, sent to stdout with successful `--geneMap` (`-g`) aggregation | Salmon appends a text summary to the mapping bytes. The captured SAM and BAM both failed to reload with `quant -a`. A single stream without aggregation was readable in the test. |
-| The same mapping options sent to stderr | Routine diagnostics can mix with mappings even without `-g`. |
-| `quantmerge --output` (`-o`) sent to stdout, or to stderr with missing entries | A completion line on stdout or a missing-value warning on stderr can become an extra matrix row. |
-
-This includes `/dev/stdout`, `/dev/stderr`, their `/dev/fd/1`, `/dev/fd/2`
-and `/proc/self/fd/1`, `/proc/self/fd/2` aliases, and links resolving to those
-streams inside the container. Shell redirection saves the mixed bytes.
-`--quiet` (`-q`) does not suppress the stdout summaries. A literal `-` may
-name a file. Use a distinct ordinary pathname for each export and capture
-the logs separately. A mixed file should be regenerated from intact inputs.
-
-For example, with compatible single-end reads and a two-column gene map,
-write the SAM and the reports separately. Then make an independent read pass
-through the SAM. Use `--writeBam mapped.bam` and `-a mapped.bam` for BAM
-instead. The two export options are mutually exclusive.
+Container platforms: `linux/amd64`, `linux/arm64`.
 
 ```sh
-taf-salmon salmon quant -i index -l U -r reads.fq -p 1 -g genes.tsv --writeSam mapped.sam -o report
-taf-salmon salmon quant -a mapped.sam -l U -p 1 -o readback
+taf update
+taf install salmon 2.14.0-r1
 ```
 
-Check the header, record count and the readback diagnostics. The second
-command tests readability. Its estimates need not reproduce read mapping.
-For a merged table, check the `Name` header, sample order, column count,
-target keys and values against the chosen input tables, including expected
-missing values (default `NA`).
+## Quick Start
 
-## Upgrading to 2.14
+Use an existing Salmon index in `index/` and paired FASTQ files. Choose a new `quant/` directory.
+
+```sh
+taf-salmon-v2.14.0-r1 salmon quant -i index -l A -1 r1.fq.gz -2 r2.fq.gz -o quant -p 8
+```
+
+Read the transcript estimates in `quant/quant.sf`.
+
+## Usage
+
+<details>
+<summary>Upgrading to 2.14</summary>
 
 The index format is unchanged from 2.13. Complete v3 indexes from 2.9 onward
 can be reused read-only. The deprecated `--online` path is removed: drop the
@@ -80,7 +41,7 @@ For alignment error scoring, use `--errorModel -t transcripts.fa` with a regular
 SAM/BAM file. Training reads it twice and rejects a pipe even with `-t`.
 Ordinary `-a` input supports SAM/BAM FIFOs and detects format by content.
 
-### Result and option changes
+#### Result and option changes
 
 - `--numGibbsSamples N` requests posterior draws. Gibbs remains the default
   (one draw per 16 rounds). Select `--posteriorSampler nuts` for the blocked
@@ -129,7 +90,7 @@ Ordinary `-a` input supports SAM/BAM FIFOs and detects format by content.
   `-0.0` token is rejected as an argument here. The single token
   `--incompatPrior=-0.0` parsed and gave the same test table as ordinary zero.
 
-### Reruns and partial files
+#### Reruns and partial files
 
 - `quant` can remove both abundance tables before discovering a bad input.
   A regular run discards its new automatic RAD and preserves an older retained
@@ -154,7 +115,7 @@ Ordinary `-a` input supports SAM/BAM FIFOs and detects format by content.
   can yield just a header with exit 0. Inspect input rows before merging.
   Remove staging files only after checking ownership and writer termination.
 
-### Changes carried forward from 2.13
+#### Changes carried forward from 2.13
 
 - Bootstrap replicates use randomly initialized plain EM and component-wise
   convergence. Replicates can differ from 2.12; requesting them does not change
@@ -180,7 +141,7 @@ before library-type filtering; `--posBias` does not supply a per-fragment
 positional weight; failures late in index construction can leave work files.
 See the fixed-version release notes for the complete result changes and limits.
 
-### Migrating older indexes
+#### Migrating older indexes
 
 **Do not overwrite your old index.** Salmon 2.9 changed to index format v3 (SSHash 6); the current release refuses 2.8/v2 and earlier. Rebuild from the original FASTA, decoys and index settings in a new directory. Reuse only complete compatible indexes; do not edit `info.json` to bypass a format check.
 
@@ -200,7 +161,10 @@ documentation and linked companion tools. There is no Salmon GUI/server, viewer
 extra or plugin entrypoint. The Astro website is documentation, not a local
 analysis UI. No display, browser, ports or service lifecycle are needed.
 
-## Installation and Usage
+</details>
+
+<details>
+<summary>Installation and Usage</summary>
 
 Install a published version with `taf update` then `taf install salmon`.
 Run from a directory containing your inputs:
@@ -260,7 +224,7 @@ taf-salmon salmon quant --rad sketch-pe/intermediate_mappings.rad -p 1 -o replay
 gzip/BGZF, bzip2, xz and zstd. `--decoder auto|serial|parallel|parallel=N` and
 `--threadPolicy FILE` control decoding; plain/non-seekable inputs use serial decoding.
 
-### Feeding stdin or a container FIFO
+#### Feeding stdin or a container FIFO
 
 When the backend forwards stdin, connect one producer and explicitly give
 Salmon `/dev/stdin` as the input path. For example, in Bash with a complete
@@ -308,7 +272,9 @@ For alignment input, use the same in-container producer/FIFO pattern with
 `salmon quant -a "$scratch/alignment" -l A -o aligned -p 1`; send the complete
 SAM/BAM including its header. Do not use `--errorModel` with a FIFO.
 
-## Command Mode and Paths
+</details>
+
+### Command Mode and Paths
 
 Prefer `taf-salmon salmon quant ...`, not `taf-salmon quant ...`: the first
 non-option argument denotes a container executable. Wrapper `--help`/`--version`
@@ -320,22 +286,7 @@ taf-salmon salmon index -t '"transcripts with spaces.fa"' -i '"index with spaces
 taf-salmon salmon quant -i '"index with spaces"' -l A -r '"sample 1.fq.gz"' -o '"result 1"'
 ```
 
-## Inputs, Outputs and Runtime Writes
-
-- Index: transcript FASTA and optional decoy list. Quant: matching index and reads,
-  transcript alignments, genome alignments/annotation, or RAD; optional gene map.
-- `quant.sf`: transcript table; `quant.genes.sf`: gene table with `--geneMap`.
-  `aux_info/meta_info.json`: processed/mapped fragments and inference metadata;
-  `logs/salmon_quant.log`: run log. `quantmerge -o` writes the merged matrix.
-- Index construction writes its output and scratch (`--sshashTmpDir` if supplied).
-  Quant writes output and intermediate RAD. Use `--radScratchDir` for writable
-  space. Ordinary runs discard their own temporary RAD. See the mapping-only
-  and replay examples above for the two `--skipQuant` cases.
-- References/prepared indexes remain read-only. No analysis writes `/opt/salmon`.
-  `--no-version-check`/its historical environment variable are no-ops: Salmon 2
-  makes no version-check network call. Missing inputs fail, not download.
-
-## References and Administrator-Prepared Indexes
+### References and Administrator-Prepared Indexes
 
 Reference FASTA/annotations/decoys and indexes derived from them are **project
 inputs and derived artifacts**. The versioned source exposes no reference/model
@@ -371,7 +322,116 @@ Use resolved physical mount roots without spaces. `-i` selects the index explici
 scratch/output stays writable in the workdir. A project-local index inside the
 ordinary workdir is the simplest alternative. Missing/incompatible indexes fail.
 
-## Backend Validation
+### TAFFISH help
+
+```sh
+taf-salmon-v2.14.0-r1 --help
+```
+
+See [this release on TAFFISH Hub](https://taffish.github.io/en/apps/salmon/2.14.0-r1/) for the original help and, where available, structured guides, parameters and command previews.
+
+## Inputs and Outputs
+
+### Protect your inputs and check the results
+
+These are behaviors of the upstream Salmon CLI. A zero exit status alone
+does not establish that an export is readable or that a gene join succeeded.
+
+- **Build each index in a new directory.** Choose an odd `-k` from 3 through
+  31. Set `-m 0` for automatic minimizer selection or choose 1 through k−1.
+  With the default minimizer or explicit `-m 0`, `index -k 1` passes the first
+  check, then fails in SSHash. By then a rebuild can have removed the previous
+  `info.json`, leaving partial files and an unreadable index. Keep the old
+  index read-only. Verify a fresh build by loading it before switching.
+- **Give each output its own new regular file.** Use a fresh, private results
+  directory. Keep named files separate from inputs, each other, `aux_info`,
+  `logs` and `libParams`. Check resolved paths and avoid links, shared scratch
+  names and concurrent writers. Do not route exports through stdout or stderr.
+- **Check both status and content.** Read the whole mapping file, compare
+  the expected keys and counts, and check diagnostics and current metadata.
+  A successful run with a header-only matrix or transcript IDs in a gene table
+  can pass a file-existence check.
+
+#### Why a redirected export can be corrupt
+
+| Command and destination | What can happen even on exit 0 |
+| --- | --- |
+| `quant` on reads, SAM via `--writeSam` (aliases `--writeMappings`, `-z`) or BAM via `--writeBam`, sent to stdout with successful `--geneMap` (`-g`) aggregation | Salmon appends a text summary to the mapping bytes. The captured SAM and BAM both failed to reload with `quant -a`. A single stream without aggregation was readable in the test. |
+| The same mapping options sent to stderr | Routine diagnostics can mix with mappings even without `-g`. |
+| `quantmerge --output` (`-o`) sent to stdout, or to stderr with missing entries | A completion line on stdout or a missing-value warning on stderr can become an extra matrix row. |
+
+This includes `/dev/stdout`, `/dev/stderr`, their `/dev/fd/1`, `/dev/fd/2`
+and `/proc/self/fd/1`, `/proc/self/fd/2` aliases, and links resolving to those
+streams inside the container. Shell redirection saves the mixed bytes.
+`--quiet` (`-q`) does not suppress the stdout summaries. A literal `-` may
+name a file. Use a distinct ordinary pathname for each export and capture
+the logs separately. A mixed file should be regenerated from intact inputs.
+
+For example, with compatible single-end reads and a two-column gene map,
+write the SAM and the reports separately. Then make an independent read pass
+through the SAM. Use `--writeBam mapped.bam` and `-a mapped.bam` for BAM
+instead. The two export options are mutually exclusive.
+
+```sh
+taf-salmon salmon quant -i index -l U -r reads.fq -p 1 -g genes.tsv --writeSam mapped.sam -o report
+taf-salmon salmon quant -a mapped.sam -l U -p 1 -o readback
+```
+
+Check the header, record count and the readback diagnostics. The second
+command tests readability. Its estimates need not reproduce read mapping.
+For a merged table, check the `Name` header, sample order, column count,
+target keys and values against the chosen input tables, including expected
+missing values (default `NA`).
+
+### Inputs, Outputs and Runtime Writes
+
+- Index: transcript FASTA and optional decoy list. Quant: matching index and reads,
+  transcript alignments, genome alignments/annotation, or RAD; optional gene map.
+- `quant.sf`: transcript table; `quant.genes.sf`: gene table with `--geneMap`.
+  `aux_info/meta_info.json`: processed/mapped fragments and inference metadata;
+  `logs/salmon_quant.log`: run log. `quantmerge -o` writes the merged matrix.
+- Index construction writes its output and scratch (`--sshashTmpDir` if supplied).
+  Quant writes output and intermediate RAD. Use `--radScratchDir` for writable
+  space. Ordinary runs discard their own temporary RAD. See the mapping-only
+  and replay examples above for the two `--skipQuant` cases.
+- References/prepared indexes remain read-only. No analysis writes `/opt/salmon`.
+  `--no-version-check`/its historical environment variable are no-ops: Salmon 2
+  makes no version-check network call. Missing inputs fail, not download.
+
+## Technical Details
+
+Release: [v2.14.0-r1](https://github.com/taffish/salmon/tree/v2.14.0-r1) · [Package manifest](https://github.com/taffish/salmon/blob/95c7ee37bdacc03ef9c168e558c48e8bdd5a004c/taffish.toml) · Image: `ghcr.io/taffish/salmon:2.14.0-r1`
+
+<details>
+<summary>Package overview</summary>
+
+`salmon` packages Salmon **2.14.0-r1** for TAFFISH: a CPU CLI for transcript-level
+RNA-seq quantification. The thin wrapper preserves upstream commands and options.
+
+</details>
+
+<details>
+<summary>What This App Packages</summary>
+
+- Command: `taf-salmon`; tool app with automatic command mode.
+- Official [v2.14.0](https://github.com/COMBINE-lab/salmon/releases/tag/v2.14.0),
+  commit `fffc6dcf5a3d810b3f7e21bc90d170f91fa39ce9`.
+- Native Linux amd64 and arm64 official binaries; no emulation or algorithm patches.
+- `salmon-cli-x86_64-unknown-linux-gnu.tar.xz` SHA256:
+  `4e44c7b5b486215ed4c5534a7710eed1f06ce87dd817a732e4d148db639155f9`.
+- `salmon-cli-aarch64-unknown-linux-gnu.tar.xz` SHA256:
+  `844948b350c27c9ead4ab6e398519bbf6d5c2bc1721ff71ca0c10544b4ab6627`.
+- Digest-pinned Debian 13, GNU runtime libraries, CA certificates and `procps`.
+  Binary, upstream README/license and source identity are retained under `/opt/salmon`.
+- A tiny synthetic RAD v2 fixture for packaging checks; no production reference data.
+
+Each asset SHA is verified; version, commit, asset and target architecture are
+recorded. Build-time checks are limited to executable/version and provenance. Help, dynamic links, indexing, inference and numerical checks run at runtime.
+
+</details>
+
+<details>
+<summary>Backend Validation</summary>
 
 Both declared platforms are native: `linux/amd64` and `linux/arm64`. No emulation,
 GPU/device/port/network option is intrinsic. Apptainer requires native Linux, not
@@ -379,7 +439,10 @@ macOS. Optional read-only reference mounts are site/run policy.
 
 Docker and Podman run the same native OCI image on each declared platform. On Linux, Apptainer uses a read-only SIF converted from the amd64 candidate. The ordinary CLI needs neither a display nor a port. A site-provided index is read-only; the work directory and per-run scratch are writable. Current release validation and sizes belong in the release notes, not in the installed help.
 
-## Testing and Boundaries
+</details>
+
+<details>
+<summary>Testing and Boundaries</summary>
 
 Independent offline smoke covers version/provenance/help, libraries, tiny indexes,
 old/future index rejection, single/paired/gzip/gene-map quantification, deterministic
@@ -401,7 +464,13 @@ and generated-wrapper binds are separate layers. Tiny packaging tests do not pro
 production reference installation, biological accuracy, the full upstream test
 suite or cross-architecture bitwise reproducibility.
 
+</details>
+
 ## License and Citation
+
+TAFFISH packaging: `Apache-2.0`.
+
+Upstream license information: BSD-3-Clause.
 
 TAFFISH packaging: Apache-2.0. Upstream Salmon and the adapted synthetic test
 construction: BSD-3-Clause; original release LICENSE/README remain in the image.
@@ -410,3 +479,7 @@ DOI `10.1038/nmeth.4197`, PMID `28263959`, and record the exact Salmon version.
 
 See [upstream documentation](https://combine-lab.github.io/salmon/) and the
 [migration guide](https://github.com/COMBINE-lab/salmon/blob/v2.14.0/MIGRATION.md).
+
+### Citing TAFFISH
+
+Han K et al. [TAFFISH: shell-native command-level reproducibility for bioinformatics](https://doi.org/10.1093/bioinformatics/btag825). *Bioinformatics*. 2026;42(12):btag825.
