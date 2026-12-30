@@ -8,6 +8,10 @@ Salmon estimates transcript abundance from RNA-seq reads or alignments.
 
 **[Installation](#installation) · [Quick Start](#quick-start) · [Usage](#usage) · [Inputs and Outputs](#inputs-and-outputs) · [Technical Details](#technical-details) · [Citation](#license-and-citation)**
 
+## What's Included
+
+**Salmon 2.14.0** exposes one command, `salmon`. Pass actions such as `index` or `quant` after `salmon`. Supply your own reference or compatible index.
+
 ## Installation
 
 New to TAFFISH? [Install TAFFISH](https://github.com/taffish/taffish-docs/blob/main/en/quick-start.en.md#install-taffish) and prepare a supported container backend first.
